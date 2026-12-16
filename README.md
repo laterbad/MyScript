@@ -6,7 +6,7 @@
 
 ### 无需克隆仓库（推荐）
 
-在 VPS 的交互式终端运行下面的命令，按提示依次输入域名、是否启用 HTTPS、端口和联系邮箱。启用 HTTPS 时，在对应提示输入 `y`；不启用则输入 `n`。
+在 VPS 的交互式终端运行下面的命令，按提示依次输入域名、是否启用 HTTPS 和端口。启用 HTTPS 时，在对应提示输入 `y`；不启用则输入 `n`。脚本会在不登记联系邮箱的情况下申请证书，因此不会收到证书到期或账户通知。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/laterbad/MyScript/main/deploy-blog.sh | sudo bash
@@ -27,7 +27,7 @@ sudo bash deploy-blog.sh
 也可以通过环境变量预填选项：
 
 ```bash
-sudo env SITE_DOMAIN=blog.example.com ENABLE_HTTPS=yes SITE_PORT=8443 CERT_EMAIL=you@example.com bash deploy-blog.sh
+sudo env SITE_DOMAIN=blog.example.com ENABLE_HTTPS=yes SITE_PORT=8443 bash deploy-blog.sh
 ```
 
 ### 再次运行以更新配置
