@@ -16,11 +16,9 @@ fi
 ENV_SITE_DOMAIN="${SITE_DOMAIN-}"
 ENV_SITE_PORT="${SITE_PORT-}"
 ENV_ENABLE_HTTPS="${ENABLE_HTTPS-}"
-ENV_CERT_EMAIL="${CERT_EMAIL-}"
 SITE_DOMAIN="_"
 SITE_PORT="8080"
 ENABLE_HTTPS="no"
-CERT_EMAIL=""
 
 if [[ -r "$CONFIG_FILE" ]]; then
   while IFS='=' read -r key value; do
@@ -28,7 +26,6 @@ if [[ -r "$CONFIG_FILE" ]]; then
       SITE_DOMAIN) SITE_DOMAIN="$value" ;;
       SITE_PORT) SITE_PORT="$value" ;;
       ENABLE_HTTPS) ENABLE_HTTPS="$value" ;;
-      CERT_EMAIL) CERT_EMAIL="$value" ;;
     esac
   done < "$CONFIG_FILE"
 fi
@@ -36,7 +33,6 @@ fi
 [[ -n "$ENV_SITE_DOMAIN" ]] && SITE_DOMAIN="$ENV_SITE_DOMAIN"
 [[ -n "$ENV_SITE_PORT" ]] && SITE_PORT="$ENV_SITE_PORT"
 [[ -n "$ENV_ENABLE_HTTPS" ]] && ENABLE_HTTPS="$ENV_ENABLE_HTTPS"
-[[ -n "$ENV_CERT_EMAIL" ]] && CERT_EMAIL="$ENV_CERT_EMAIL"
 
 if [[ -t 1 || -t 2 ]]; then
   DOMAIN_DEFAULT="$SITE_DOMAIN"
@@ -63,13 +59,6 @@ if [[ -t 1 || -t 2 ]]; then
   read -e -r -p "网站端口 [${SITE_PORT}]: " PORT_INPUT </dev/tty
   if [[ -n "$PORT_INPUT" ]]; then
     SITE_PORT="$PORT_INPUT"
-  fi
-
-  if [[ "$ENABLE_HTTPS" == "yes" ]]; then
-    read -e -r -p "Let's Encrypt 联系邮箱（留空保留当前值） [${CERT_EMAIL}]: " EMAIL_INPUT </dev/tty
-    if [[ -n "$EMAIL_INPUT" ]]; then
-      CERT_EMAIL="$EMAIL_INPUT"
-    fi
   fi
 fi
 
@@ -102,10 +91,6 @@ if [[ "$ENABLE_HTTPS" == "yes" ]]; then
   fi
   if (( SITE_PORT == 80 )); then
     echo "启用 HTTPS 时，网站端口不能使用 80；80 端口用于证书验证和 HTTP 跳转。" >&2
-    exit 1
-  fi
-  if ! [[ "$CERT_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
-    echo "启用 HTTPS 时，请提供有效的 Let's Encrypt 联系邮箱（CERT_EMAIL）。" >&2
     exit 1
   fi
 fi
@@ -350,7 +335,7 @@ if [[ "$ENABLE_HTTPS" == "yes" ]]; then
     --webroot --webroot-path "$ACME_WEBROOT" \
     --cert-name "$CERT_NAME" \
     --domain "$SITE_DOMAIN" \
-    --email "$CERT_EMAIL" \
+    --register-unsafely-without-email \
     --agree-tos --non-interactive --keep-until-expiring; then
     write_http_only_config
     start_or_reload_nginx
@@ -377,7 +362,6 @@ cat > "$CONFIG_FILE" <<CONFIG
 SITE_DOMAIN=${SITE_DOMAIN}
 SITE_PORT=${SITE_PORT}
 ENABLE_HTTPS=${ENABLE_HTTPS}
-CERT_EMAIL=${CERT_EMAIL}
 CONFIG
 chmod 0600 "$CONFIG_FILE"
 
@@ -385,6 +369,7 @@ echo "博客已部署到 ${SITE_DIR}。"
 if [[ "$ENABLE_HTTPS" == "yes" ]]; then
   echo "访问地址：https://${SITE_DOMAIN}:${SITE_PORT}"
   echo "HTTP 请求将从端口 80 跳转到 HTTPS。证书到期后由 certbot.timer 自动续期。"
+  echo "未注册联系邮箱，不会收到证书到期或账户通知。"
   echo "请在 VPS 防火墙和云平台安全组中放行 TCP 80 和 ${SITE_PORT}。"
 elif [[ "$SITE_DOMAIN" == "_" ]]; then
   echo "访问地址：http://<VPS公网IP>:${SITE_PORT}"
