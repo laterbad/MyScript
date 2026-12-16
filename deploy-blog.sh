@@ -1,31 +1,76 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SITE_PORT="${SITE_PORT:-8080}"
-SITE_DOMAIN="${SITE_DOMAIN:-_}"
 SITE_DIR="/var/www/myscript-blog"
 NGINX_CONF="/etc/nginx/conf.d/myscript-blog.conf"
+CONFIG_FILE="/etc/myscript-blog.conf"
+ACME_WEBROOT="/var/www/letsencrypt"
+CERT_NAME="myscript-blog"
+RENEWAL_HOOK="/etc/letsencrypt/renewal-hooks/deploy/myscript-blog-reload-nginx"
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "请使用 sudo 运行此脚本，例如：sudo bash deploy-blog.sh" >&2
   exit 1
 fi
 
+ENV_SITE_DOMAIN="${SITE_DOMAIN-}"
+ENV_SITE_PORT="${SITE_PORT-}"
+ENV_ENABLE_HTTPS="${ENABLE_HTTPS-}"
+ENV_CERT_EMAIL="${CERT_EMAIL-}"
+SITE_DOMAIN="_"
+SITE_PORT="8080"
+ENABLE_HTTPS="no"
+CERT_EMAIL=""
+
+if [[ -r "$CONFIG_FILE" ]]; then
+  while IFS='=' read -r key value; do
+    case "$key" in
+      SITE_DOMAIN) SITE_DOMAIN="$value" ;;
+      SITE_PORT) SITE_PORT="$value" ;;
+      ENABLE_HTTPS) ENABLE_HTTPS="$value" ;;
+      CERT_EMAIL) CERT_EMAIL="$value" ;;
+    esac
+  done < "$CONFIG_FILE"
+fi
+
+[[ -n "$ENV_SITE_DOMAIN" ]] && SITE_DOMAIN="$ENV_SITE_DOMAIN"
+[[ -n "$ENV_SITE_PORT" ]] && SITE_PORT="$ENV_SITE_PORT"
+[[ -n "$ENV_ENABLE_HTTPS" ]] && ENABLE_HTTPS="$ENV_ENABLE_HTTPS"
+[[ -n "$ENV_CERT_EMAIL" ]] && CERT_EMAIL="$ENV_CERT_EMAIL"
+
 if [[ -t 1 || -t 2 ]]; then
-  DOMAIN_DEFAULT=""
-  if [[ "$SITE_DOMAIN" != "_" ]]; then
-    DOMAIN_DEFAULT="$SITE_DOMAIN"
-  fi
-  read -r -p "绑定域名（留空表示通过 VPS 公网 IP 访问） [${DOMAIN_DEFAULT}]: " DOMAIN_INPUT </dev/tty
-  if [[ -n "$DOMAIN_INPUT" ]]; then
-    SITE_DOMAIN="$DOMAIN_INPUT"
-  elif [[ -z "$DOMAIN_DEFAULT" ]]; then
+  DOMAIN_DEFAULT="$SITE_DOMAIN"
+  [[ "$SITE_DOMAIN" == "_" ]] && DOMAIN_DEFAULT="无"
+  read -r -p "绑定域名（留空保留当前值；输入 - 清除） [${DOMAIN_DEFAULT}]: " DOMAIN_INPUT </dev/tty
+  if [[ "$DOMAIN_INPUT" == "-" ]]; then
     SITE_DOMAIN="_"
+  elif [[ -n "$DOMAIN_INPUT" ]]; then
+    SITE_DOMAIN="$DOMAIN_INPUT"
   fi
+
+  HTTPS_DEFAULT="no"
+  [[ "$ENABLE_HTTPS" == "yes" ]] && HTTPS_DEFAULT="yes"
+  read -r -p "自动申请并配置 Let's Encrypt HTTPS 证书？[yes/no] [${HTTPS_DEFAULT}]: " HTTPS_INPUT </dev/tty
+  case "${HTTPS_INPUT,,}" in
+    "") ;;
+    y|yes) ENABLE_HTTPS="yes" ;;
+    n|no) ENABLE_HTTPS="no" ;;
+    *)
+      echo "请输入 yes 或 no。" >&2
+      exit 1
+      ;;
+  esac
 
   read -r -p "网站端口 [${SITE_PORT}]: " PORT_INPUT </dev/tty
   if [[ -n "$PORT_INPUT" ]]; then
     SITE_PORT="$PORT_INPUT"
+  fi
+
+  if [[ "$ENABLE_HTTPS" == "yes" ]]; then
+    read -r -p "Let's Encrypt 联系邮箱（留空保留当前值） [${CERT_EMAIL}]: " EMAIL_INPUT </dev/tty
+    if [[ -n "$EMAIL_INPUT" ]]; then
+      CERT_EMAIL="$EMAIL_INPUT"
+    fi
   fi
 fi
 
@@ -39,11 +84,31 @@ if (( SITE_PORT < 1 || SITE_PORT > 65535 )); then
   exit 1
 fi
 
+if [[ "$ENABLE_HTTPS" != "yes" && "$ENABLE_HTTPS" != "no" ]]; then
+  echo "ENABLE_HTTPS 必须是 yes 或 no。" >&2
+  exit 1
+fi
+
 if [[ "$SITE_DOMAIN" != "_" ]] &&
   { (( ${#SITE_DOMAIN} > 253 )) ||
     ! [[ "$SITE_DOMAIN" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; }; then
   echo "SITE_DOMAIN 必须是有效的主机名（例如 blog.example.com），或使用 _ 匹配所有主机名。" >&2
   exit 1
+fi
+
+if [[ "$ENABLE_HTTPS" == "yes" ]]; then
+  if [[ "$SITE_DOMAIN" == "_" ]]; then
+    echo "自动配置 HTTPS 需要绑定一个真实域名。" >&2
+    exit 1
+  fi
+  if (( SITE_PORT == 80 )); then
+    echo "启用 HTTPS 时，网站端口不能使用 80；80 端口用于证书验证和 HTTP 跳转。" >&2
+    exit 1
+  fi
+  if ! [[ "$CERT_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
+    echo "启用 HTTPS 时，请提供有效的 Let's Encrypt 联系邮箱（CERT_EMAIL）。" >&2
+    exit 1
+  fi
 fi
 
 if ! command -v apt-get >/dev/null 2>&1; then
@@ -52,9 +117,14 @@ if ! command -v apt-get >/dev/null 2>&1; then
 fi
 
 apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
+if [[ "$ENABLE_HTTPS" == "yes" ]]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y nginx certbot
+else
+  DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
+fi
 
 install -d -o root -g root -m 0755 "$SITE_DIR"
+if [[ ! -f "$SITE_DIR/index.html" ]]; then
 cat > "$SITE_DIR/index.html" <<'HTML'
 <!doctype html>
 <html lang="zh-CN">
@@ -94,7 +164,9 @@ cat > "$SITE_DIR/index.html" <<'HTML'
 </body>
 </html>
 HTML
+fi
 
+if [[ ! -f "$SITE_DIR/style.css" ]]; then
 cat > "$SITE_DIR/style.css" <<'CSS'
 :root {
   color-scheme: light;
@@ -167,8 +239,10 @@ footer {
   text-align: center;
 }
 CSS
+fi
 
-cat > "$NGINX_CONF" <<NGINX
+write_http_only_config() {
+  cat > "$NGINX_CONF" <<NGINX
 server {
     listen ${SITE_PORT};
     listen [::]:${SITE_PORT};
@@ -185,18 +259,138 @@ server {
     }
 }
 NGINX
+}
 
-nginx -t
-if systemctl is-active --quiet nginx; then
-  systemctl reload nginx
+write_acme_bootstrap_config() {
+  install -d -o root -g root -m 0755 "$ACME_WEBROOT"
+  cat > "$NGINX_CONF" <<NGINX
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${SITE_DOMAIN};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root ${ACME_WEBROOT};
+        default_type "text/plain";
+        try_files \$uri =404;
+    }
+
+    location / {
+        return 404;
+    }
+}
+
+server {
+    listen ${SITE_PORT};
+    listen [::]:${SITE_PORT};
+    server_name ${SITE_DOMAIN};
+    root ${SITE_DIR};
+    index index.html;
+
+    location / {
+        try_files \$uri \$uri/ =404;
+    }
+}
+NGINX
+}
+
+write_https_config() {
+  cat > "$NGINX_CONF" <<NGINX
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${SITE_DOMAIN};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root ${ACME_WEBROOT};
+        default_type "text/plain";
+        try_files \$uri =404;
+    }
+
+    location / {
+        return 301 https://${SITE_DOMAIN}:${SITE_PORT}\$request_uri;
+    }
+}
+
+server {
+    listen ${SITE_PORT} ssl;
+    listen [::]:${SITE_PORT} ssl;
+    server_name ${SITE_DOMAIN};
+    root ${SITE_DIR};
+    index index.html;
+
+    ssl_certificate /etc/letsencrypt/live/${CERT_NAME}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${CERT_NAME}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location / {
+        try_files \$uri \$uri/ =404;
+    }
+
+    location ~* \.(css|html)$ {
+        add_header Cache-Control "no-cache";
+    }
+}
+NGINX
+}
+
+start_or_reload_nginx() {
+  nginx -t
+  if systemctl is-active --quiet nginx; then
+    systemctl reload nginx
+  else
+    systemctl enable --now nginx
+  fi
+}
+
+if [[ "$ENABLE_HTTPS" == "yes" ]]; then
+  write_acme_bootstrap_config
+  start_or_reload_nginx
+
+  if ! certbot certonly \
+    --webroot --webroot-path "$ACME_WEBROOT" \
+    --cert-name "$CERT_NAME" \
+    --domain "$SITE_DOMAIN" \
+    --email "$CERT_EMAIL" \
+    --agree-tos --non-interactive --keep-until-expiring; then
+    write_http_only_config
+    start_or_reload_nginx
+    echo "证书签发失败；已恢复 HTTP 配置。请确认域名解析正确且 TCP 80 可从公网访问，然后重试。" >&2
+    exit 1
+  fi
+
+  install -d -o root -g root -m 0755 "$(dirname "$RENEWAL_HOOK")"
+  cat > "$RENEWAL_HOOK" <<'HOOK'
+#!/bin/sh
+systemctl reload nginx
+HOOK
+  chmod 0755 "$RENEWAL_HOOK"
+  systemctl enable --now certbot.timer
+  write_https_config
 else
-  systemctl enable --now nginx
+  write_http_only_config
 fi
+
+start_or_reload_nginx
+
+umask 077
+cat > "$CONFIG_FILE" <<CONFIG
+SITE_DOMAIN=${SITE_DOMAIN}
+SITE_PORT=${SITE_PORT}
+ENABLE_HTTPS=${ENABLE_HTTPS}
+CERT_EMAIL=${CERT_EMAIL}
+CONFIG
+chmod 0600 "$CONFIG_FILE"
 
 echo "博客已部署到 ${SITE_DIR}。"
-if [[ "$SITE_DOMAIN" == "_" ]]; then
+if [[ "$ENABLE_HTTPS" == "yes" ]]; then
+  echo "访问地址：https://${SITE_DOMAIN}:${SITE_PORT}"
+  echo "HTTP 请求将从端口 80 跳转到 HTTPS。证书到期后由 certbot.timer 自动续期。"
+  echo "请在 VPS 防火墙和云平台安全组中放行 TCP 80 和 ${SITE_PORT}。"
+elif [[ "$SITE_DOMAIN" == "_" ]]; then
   echo "访问地址：http://<VPS公网IP>:${SITE_PORT}"
+  echo "请在 VPS 防火墙和云平台安全组中放行 TCP ${SITE_PORT}。"
 else
   echo "访问地址：http://${SITE_DOMAIN}:${SITE_PORT}"
+  echo "请在 VPS 防火墙和云平台安全组中放行 TCP ${SITE_PORT}。"
 fi
-echo "如无法访问，请确认 VPS 防火墙和云平台安全组已放行 TCP ${SITE_PORT}。"

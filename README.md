@@ -2,17 +2,17 @@
 
 ## 在 VPS 上部署简单博客
 
-`deploy-blog.sh` 会在 Ubuntu/Debian VPS 上安装 Nginx，并部署一个无需数据库的静态博客。
+`deploy-blog.sh` 会在 Ubuntu/Debian VPS 上安装 Nginx，并部署一个无需数据库的静态博客。它也可以通过 Let's Encrypt 自动申请 HTTPS 证书，并设置证书自动续期。
 
 ### 无需克隆仓库（推荐）
 
-在 VPS 终端运行下面的命令，脚本会逐步询问要绑定的域名和网站端口：
+在 VPS 的交互式终端运行下面的命令，脚本会逐步询问域名、是否启用 HTTPS、端口和联系邮箱：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/laterbad/MyScript/main/deploy-blog.sh | sudo bash
 ```
 
-域名可以留空，之后通过 VPS 公网 IP 访问；端口留空则使用默认值 `8080`。使用域名时，先将域名 DNS 的 A 记录（以及可选的 AAAA 记录）指向 VPS。
+启用 HTTPS 前，先将域名 DNS 的 A 记录（以及可选的 AAAA 记录）指向 VPS，并确保公网可以访问 TCP 80 和你选择的网站端口。端口 80 用于证书签发和 HTTP 跳转；网站端口用于 HTTPS，例如选择 `8443` 后访问 `https://你的域名:8443`。Let's Encrypt 会自动续期证书。如果不启用 HTTPS，默认端口为 `8080`，可通过 VPS 公网 IP 访问。
 
 ### 下载后运行
 
@@ -24,6 +24,14 @@ less deploy-blog.sh
 sudo bash deploy-blog.sh
 ```
 
-也可以通过环境变量预填选项，例如 `sudo env SITE_DOMAIN=blog.example.com SITE_PORT=8081 bash deploy-blog.sh`，运行时按提示确认或修改。完成后访问 `http://域名:端口`，或 `http://VPS公网IP:端口`。还需在 VPS 防火墙和云平台安全组中放行所选 TCP 端口。
+也可以通过环境变量预填选项：
 
-博客文件位于 `/var/www/myscript-blog`，修改其中的 `index.html` 和 `style.css` 即可更新页面。脚本可重复运行；再次运行会重新生成这两个文件和对应的 Nginx 配置。脚本不会自动配置 DNS 或 HTTPS；域名需先解析到 VPS，HTTPS 需另行配置。
+```bash
+sudo env SITE_DOMAIN=blog.example.com ENABLE_HTTPS=yes SITE_PORT=8443 CERT_EMAIL=you@example.com bash deploy-blog.sh
+```
+
+### 再次运行以更新配置
+
+重新运行同一命令即可修改域名、HTTPS 设置或端口。上次的配置会保存在 `/etc/myscript-blog.conf` 并作为提示默认值；域名输入 `-` 可清除绑定。重跑脚本会更新 Nginx 配置，但保留你已编辑的博客页面文件。已签发证书会复用，证书到期后由 `certbot.timer` 自动续期。
+
+博客文件位于 `/var/www/myscript-blog`。脚本不会自动修改 DNS 或云平台防火墙；证书签发/续期需要域名正确解析到 VPS，并保持 TCP 80 可从公网访问。
