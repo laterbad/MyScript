@@ -41,7 +41,7 @@ fi
 if [[ -t 1 || -t 2 ]]; then
   DOMAIN_DEFAULT="$SITE_DOMAIN"
   [[ "$SITE_DOMAIN" == "_" ]] && DOMAIN_DEFAULT="无"
-  read -r -p "绑定域名（留空保留当前值；输入 - 清除） [${DOMAIN_DEFAULT}]: " DOMAIN_INPUT </dev/tty
+  read -e -r -p "请输入域名（例如 blog.example.com；留空保留当前值，输入 - 清除） [${DOMAIN_DEFAULT}]: " DOMAIN_INPUT </dev/tty
   if [[ "$DOMAIN_INPUT" == "-" ]]; then
     SITE_DOMAIN="_"
   elif [[ -n "$DOMAIN_INPUT" ]]; then
@@ -50,24 +50,23 @@ if [[ -t 1 || -t 2 ]]; then
 
   HTTPS_DEFAULT="no"
   [[ "$ENABLE_HTTPS" == "yes" ]] && HTTPS_DEFAULT="yes"
-  read -r -p "自动申请并配置 Let's Encrypt HTTPS 证书？[yes/no] [${HTTPS_DEFAULT}]: " HTTPS_INPUT </dev/tty
-  case "${HTTPS_INPUT,,}" in
-    "") ;;
-    y|yes) ENABLE_HTTPS="yes" ;;
-    n|no) ENABLE_HTTPS="no" ;;
-    *)
-      echo "请输入 yes 或 no。" >&2
-      exit 1
-      ;;
-  esac
+  while true; do
+    read -e -r -p "自动申请 HTTPS 证书？输入 y=是，n=否 [${HTTPS_DEFAULT}]: " HTTPS_INPUT </dev/tty
+    case "${HTTPS_INPUT,,}" in
+      "") break ;;
+      y|yes) ENABLE_HTTPS="yes"; break ;;
+      n|no) ENABLE_HTTPS="no"; break ;;
+      *) echo "请输入 y 或 n。" >&2 ;;
+    esac
+  done
 
-  read -r -p "网站端口 [${SITE_PORT}]: " PORT_INPUT </dev/tty
+  read -e -r -p "网站端口 [${SITE_PORT}]: " PORT_INPUT </dev/tty
   if [[ -n "$PORT_INPUT" ]]; then
     SITE_PORT="$PORT_INPUT"
   fi
 
   if [[ "$ENABLE_HTTPS" == "yes" ]]; then
-    read -r -p "Let's Encrypt 联系邮箱（留空保留当前值） [${CERT_EMAIL}]: " EMAIL_INPUT </dev/tty
+    read -e -r -p "Let's Encrypt 联系邮箱（留空保留当前值） [${CERT_EMAIL}]: " EMAIL_INPUT </dev/tty
     if [[ -n "$EMAIL_INPUT" ]]; then
       CERT_EMAIL="$EMAIL_INPUT"
     fi

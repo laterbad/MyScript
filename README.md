@@ -6,7 +6,7 @@
 
 ### 无需克隆仓库（推荐）
 
-在 VPS 的交互式终端运行下面的命令，脚本会逐步询问域名、是否启用 HTTPS、端口和联系邮箱：
+在 VPS 的交互式终端运行下面的命令，按提示依次输入域名、是否启用 HTTPS、端口和联系邮箱。启用 HTTPS 时，在对应提示输入 `y`；不启用则输入 `n`。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/laterbad/MyScript/main/deploy-blog.sh | sudo bash
