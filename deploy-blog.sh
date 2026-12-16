@@ -99,6 +99,78 @@ if [[ "$SITE_DOMAIN" != "_" ]] &&
   exit 1
 fi
 
+if ! command -v ss >/dev/null 2>&1; then
+  echo "端口占用检查需要 ss 命令，请先安装 iproute2（apt-get install iproute2）后重试。" >&2
+  exit 1
+fi
+
+NGINX_ACTIVE="no"
+if systemctl is-active --quiet nginx; then
+  NGINX_ACTIVE="yes"
+fi
+
+port_is_available() {
+  local port="$1"
+  local listeners
+  local listener
+
+  if ! listeners="$(ss -H -ltnp "sport = :${port}")"; then
+    echo "无法检查 TCP 端口 ${port} 的占用情况。" >&2
+    return 2
+  fi
+
+  [[ -z "$listeners" ]] && return 0
+
+  while IFS= read -r listener; do
+    if [[ "$NGINX_ACTIVE" == "yes" && "$listener" == *'"nginx"'* ]]; then
+      continue
+    fi
+    return 1
+  done <<< "$listeners"
+
+  return 0
+}
+
+select_site_port() {
+  local requested="$SITE_PORT"
+  local candidate status
+  local -a candidates
+
+  if [[ "$ENABLE_HTTPS" == "yes" ]]; then
+    case "$requested" in
+      443) candidates=(443 8443 9443) ;;
+      8443) candidates=(8443 9443) ;;
+      9443) candidates=(9443) ;;
+      *) candidates=("$requested" 443 8443 9443) ;;
+    esac
+  else
+    case "$requested" in
+      80) candidates=(80 8080 8081) ;;
+      8080) candidates=(8080 8081) ;;
+      8081) candidates=(8081) ;;
+      *) candidates=("$requested" 80 8080 8081) ;;
+    esac
+  fi
+
+  for candidate in "${candidates[@]}"; do
+    if port_is_available "$candidate"; then
+      SITE_PORT="$candidate"
+      if [[ "$SITE_PORT" != "$requested" ]]; then
+        echo "端口 ${requested} 已被占用，自动改用端口 ${SITE_PORT}。" >&2
+      fi
+      return 0
+    else
+      status=$?
+      if (( status != 1 )); then
+        return "$status"
+      fi
+    fi
+  done
+
+  echo "端口 ${requested} 及同系列备用端口均被占用，请释放端口后重试。" >&2
+  return 1
+}
+
 if [[ "$ENABLE_HTTPS" == "yes" ]]; then
   if [[ "$SITE_DOMAIN" == "_" ]]; then
     echo "自动配置 HTTPS 需要绑定一个真实域名。" >&2
@@ -108,6 +180,23 @@ if [[ "$ENABLE_HTTPS" == "yes" ]]; then
     echo "启用 HTTPS 时，网站端口不能使用 80；80 端口用于证书验证和 HTTP 跳转。" >&2
     exit 1
   fi
+fi
+
+if [[ "$ENABLE_HTTPS" == "yes" ]]; then
+  if port_is_available 80; then
+    :
+  else
+    PORT_STATUS=$?
+    if (( PORT_STATUS == 1 )); then
+      echo "启用 HTTPS 需要 TCP 80 用于 Let's Encrypt 验证；该端口已被占用，无法自动换端口。请释放 TCP 80 后重试。" >&2
+      exit 1
+    fi
+    exit "$PORT_STATUS"
+  fi
+fi
+
+if ! select_site_port; then
+  exit 1
 fi
 
 if ! command -v apt-get >/dev/null 2>&1; then
