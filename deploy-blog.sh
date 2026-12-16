@@ -17,8 +17,8 @@ ENV_SITE_DOMAIN="${SITE_DOMAIN-}"
 ENV_SITE_PORT="${SITE_PORT-}"
 ENV_ENABLE_HTTPS="${ENABLE_HTTPS-}"
 SITE_DOMAIN="_"
-SITE_PORT="8080"
-ENABLE_HTTPS="no"
+SITE_PORT=""
+ENABLE_HTTPS="yes"
 
 if [[ -r "$CONFIG_FILE" ]]; then
   while IFS='=' read -r key value; do
@@ -44,10 +44,9 @@ if [[ -t 1 || -t 2 ]]; then
     SITE_DOMAIN="$DOMAIN_INPUT"
   fi
 
-  HTTPS_DEFAULT="no"
-  [[ "$ENABLE_HTTPS" == "yes" ]] && HTTPS_DEFAULT="yes"
+  HTTPS_DEFAULT="$ENABLE_HTTPS"
   while true; do
-    read -e -r -p "自动申请 HTTPS 证书？输入 y=是，n=否 [${HTTPS_DEFAULT}]: " HTTPS_INPUT </dev/tty
+    read -e -r -p "自动申请 HTTPS 证书？输入 y=是，n=否；回车保持当前设置 [${HTTPS_DEFAULT}]: " HTTPS_INPUT </dev/tty
     case "${HTTPS_INPUT,,}" in
       "") break ;;
       y|yes) ENABLE_HTTPS="yes"; break ;;
@@ -56,9 +55,25 @@ if [[ -t 1 || -t 2 ]]; then
     esac
   done
 
+  if [[ -z "$SITE_PORT" ]]; then
+    if [[ "$ENABLE_HTTPS" == "yes" ]]; then
+      SITE_PORT="443"
+    else
+      SITE_PORT="80"
+    fi
+  fi
+
   read -e -r -p "网站端口 [${SITE_PORT}]: " PORT_INPUT </dev/tty
   if [[ -n "$PORT_INPUT" ]]; then
     SITE_PORT="$PORT_INPUT"
+  fi
+fi
+
+if [[ -z "$SITE_PORT" ]]; then
+  if [[ "$ENABLE_HTTPS" == "yes" ]]; then
+    SITE_PORT="443"
+  else
+    SITE_PORT="80"
   fi
 fi
 
@@ -279,6 +294,11 @@ NGINX
 }
 
 write_https_config() {
+  HTTPS_URL="https://${SITE_DOMAIN}"
+  if (( SITE_PORT != 443 )); then
+    HTTPS_URL+=":${SITE_PORT}"
+  fi
+
   cat > "$NGINX_CONF" <<NGINX
 server {
     listen 80;
@@ -292,7 +312,7 @@ server {
     }
 
     location / {
-        return 301 https://${SITE_DOMAIN}:${SITE_PORT}\$request_uri;
+        return 301 ${HTTPS_URL}\$request_uri;
     }
 }
 
@@ -367,14 +387,26 @@ chmod 0600 "$CONFIG_FILE"
 
 echo "博客已部署到 ${SITE_DIR}。"
 if [[ "$ENABLE_HTTPS" == "yes" ]]; then
-  echo "访问地址：https://${SITE_DOMAIN}:${SITE_PORT}"
+  HTTPS_URL="https://${SITE_DOMAIN}"
+  if (( SITE_PORT != 443 )); then
+    HTTPS_URL+=":${SITE_PORT}"
+  fi
+  echo "访问地址：${HTTPS_URL}"
   echo "HTTP 请求将从端口 80 跳转到 HTTPS。证书到期后由 certbot.timer 自动续期。"
   echo "未注册联系邮箱，不会收到证书到期或账户通知。"
   echo "请在 VPS 防火墙和云平台安全组中放行 TCP 80 和 ${SITE_PORT}。"
 elif [[ "$SITE_DOMAIN" == "_" ]]; then
-  echo "访问地址：http://<VPS公网IP>:${SITE_PORT}"
+  if (( SITE_PORT == 80 )); then
+    echo "访问地址：http://<VPS公网IP>"
+  else
+    echo "访问地址：http://<VPS公网IP>:${SITE_PORT}"
+  fi
   echo "请在 VPS 防火墙和云平台安全组中放行 TCP ${SITE_PORT}。"
 else
-  echo "访问地址：http://${SITE_DOMAIN}:${SITE_PORT}"
+  if (( SITE_PORT == 80 )); then
+    echo "访问地址：http://${SITE_DOMAIN}"
+  else
+    echo "访问地址：http://${SITE_DOMAIN}:${SITE_PORT}"
+  fi
   echo "请在 VPS 防火墙和云平台安全组中放行 TCP ${SITE_PORT}。"
 fi
